@@ -1,0 +1,192 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Admin Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{--bg:#0b1220;--panel:#121a2b;--muted:#8aa0be;--accent:#4f80ff;--ok:#16a34a;--warn:#f59e0b;--bad:#ef4444}
+    body{margin:0;background:var(--bg);color:#e5edf8;font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif}
+    .wrap{max-width:960px;margin:0 auto;padding:24px}
+    h1{font-size:20px;margin:0 0 12px}
+    .row{display:flex;gap:16px;flex-wrap:wrap}
+    .panel{background:var(--panel);border:1px solid #243149;border-radius:10px;padding:16px;flex:1}
+    button{background:var(--accent);border:0;border-radius:8px;color:#fff;padding:10px 14px;cursor:pointer}
+    button.secondary{background:#243149}
+    .k{color:var(--muted)}
+    .grid{display:grid;grid-template-columns:160px 1fr;gap:8px;align-items:center}
+    pre{background:#0a1020;border:1px solid #243149;border-radius:8px;padding:12px;overflow:auto}
+    .pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:12px}
+    .pill.high{background:rgba(239,68,68,.15);color:#fecaca;border:1px solid rgba(239,68,68,.4)}
+    .pill.medium{background:rgba(245,158,11,.15);color:#fde68a;border:1px solid rgba(245,158,11,.4)}
+    .pill.low{background:rgba(22,163,74,.15);color:#bbf7d0;border:1px solid rgba(22,163,74,.4)}
+    a{color:#c7d2fe}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Admin Dashboard</h1>
+    <div class="row">
+      <div class="panel" style="min-width:300px;max-width:420px">
+        <h3>Controls</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button onclick="runDemo()">Run Demo (Detect)</button>
+          <button class="secondary" onclick="approveRule()">Approve Rule</button>
+          <button class="secondary" onclick="clearRules()">Clear Rules</button>
+        </div>
+        <p class="k">Tip: After approving, try <a href="/api/data?count=150&unique_paths=6&avg_payload=1400&avg_gap=0.05" target="_blank">/api/data?count=150...</a> to see 403.</p>
+      </div>
+      <div class="panel">
+        <h3>Detection Result</h3>
+        <div class="grid">
+          <div class="k">IP</div><div id="ip">-</div>
+          <div class="k">Risk Score</div><div id="risk">-</div>
+          <div class="k">Confidence</div><div id="conf">-</div>
+          <div class="k">Anomalous</div><div id="anom">-</div>
+        </div>
+        <div class="k" style="margin-top:12px">Reasons</div>
+        <ul id="reasons"></ul>
+        <div class="k" style="margin-top:8px">Suggested Rule</div>
+        <pre id="rule">-</pre>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h3>SQL Injection Alerts (Login)</h3>
+      <div class="grid">
+        <div class="k">Source IP</div><div id="sqli-ip">-</div>
+        <div class="k">When</div><div id="sqli-time">-</div>
+        <div class="k">Patterns</div><div id="sqli-patterns">-</div>
+      </div>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="secondary" onclick="refreshSqli()">Refresh SQLi</button>
+        <button onclick="approveSqliRule()">Approve SQLi Rule</button>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h3>Active Rules</h3>
+      <pre id="rules">[]</pre>
+    </div>
+  </div>
+
+<script>
+let lastDecision = null;
+// Detect API base. If dashboard is served from FastAPI (:8000/admin), use same origin.
+// If opened via a static server like :5500, point to FastAPI at :8000.
+const API_BASE = (window.location.origin.includes(':8000')) ? '' : 'http://127.0.0.1:8000';
+
+function api(path, options){
+  const url = (API_BASE ? API_BASE : '') + path;
+  return fetch(url, options);
+}
+
+async function runDemo(){
+  setStatus('-','-','-','-');
+  setReasons([]);
+  setRule('-');
+  const res = await api('/run-demo');
+  const data = await res.json();
+  lastDecision = data.decision || null;
+
+  document.getElementById('ip').textContent = data.ip ?? '-';
+  document.getElementById('anom').innerHTML =
+    data.anomalous
+      ? '<span class="pill high">YES</span>'
+      : '<span class="pill low">NO</span>';
+
+  if (data.decision){
+    setStatus(String(data.decision.risk_score), data.decision.confidence, data.anomalous ? 'YES':'NO');
+    setReasons(data.decision.reasons || []);
+    const ruleObj = data.decision.suggested_rule;
+    setRule(ruleObj ? (ruleObj.rule || JSON.stringify(ruleObj,null,2)) : '-');
+  }
+  await refreshRules();
+}
+
+async function approveRule(){
+  if (!lastDecision || !lastDecision.suggested_rule){
+    alert('No suggested rule available. Run demo first.');
+    return;
+  }
+  if (!lastDecision.suggested_rule.type || !lastDecision.suggested_rule.rule) {
+    alert('Invalid rule format.');
+    return;
+  }
+
+  const res = await api('/approve-rule', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(lastDecision.suggested_rule)
+  });
+  const data = await res.json();
+  await refreshRules();
+}
+
+async function clearRules(){
+  await api('/clear-rules', {method:'POST'});
+  await refreshRules();
+}
+
+async function refreshRules(){
+  const res = await api('/rules');
+  const data = await res.json();
+  document.getElementById('rules').textContent = JSON.stringify(data.rules || [], null, 2);
+}
+
+function setStatus(score, conf){
+  document.getElementById('risk').textContent = score;
+  const el = document.getElementById('conf');
+  el.textContent = conf;
+  el.className = 'pill ' + (String(conf).toLowerCase());
+}
+
+function setReasons(list){
+  const ul = document.getElementById('reasons');
+  ul.innerHTML = '';
+  if (!list || !list.length){
+    const li = document.createElement('li');
+    li.textContent = 'None';
+    ul.appendChild(li);
+    return;
+  }
+  list.forEach(r => {
+    const li = document.createElement('li');
+    li.textContent = r;
+    ul.appendChild(li);
+  });
+}
+
+function setRule(txt){
+  document.getElementById('rule').textContent = txt;
+}
+
+async function refreshSqli(){
+  const res = await api('/sqli-alert');
+  const data = await res.json();
+  const alert = data.alert || null;
+  document.getElementById('sqli-ip').textContent = alert?.ip || '-';
+  document.getElementById('sqli-time').textContent = alert?.timestamp || '-';
+  document.getElementById('sqli-patterns').textContent = alert?.patterns ? alert.patterns.join(', ') : '-';
+  window.__lastSqliRule = alert?.suggested_rule || null;
+}
+
+async function approveSqliRule(){
+  if (!window.__lastSqliRule){
+    alert('No SQLi alert available. Trigger a /login attempt and refresh.');
+    return;
+  }
+  const res = await api('/approve-rule', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(window.__lastSqliRule)
+  });
+  await refreshRules();
+}
+
+// Initial
+refreshRules();
+refreshSqli();
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Login</title>
+  <style>body{font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;padding:2rem} .box{max-width:420px;margin:auto;border:1px solid #ddd;border-radius:8px;padding:1.5rem} label{display:block;margin:.5rem 0 .25rem} input{width:100%;padding:.5rem;border:1px solid #ccc;border-radius:6px} button{margin-top:1rem;padding:.6rem 1rem;border:0;background:#2563eb;color:#fff;border-radius:6px;cursor:pointer} .muted{color:#666;margin-top:1rem;font-size:.9rem}</style>
+</head>
+<body>
+  <div class="box">
+    <h2>Login</h2>
+    <label>Email</label>
+    <input id="email" type="email" placeholder="you@example.com" />
+    <label>Password</label>
+    <input id="password" type="text" placeholder="Try an input like: ' OR 1=1 --" />
+    <button type="button" onclick="submitLogin()">Sign in</button>
+    <div id="msg" class="muted">Demo page. No real auth.</div>
+  </div>
+
+  <script>
+  const API_BASE = (window.location.origin.includes(':8000')) ? '' : 'http://127.0.0.1:8000';
+  function api(path, options){
+    const url = (API_BASE ? API_BASE : '') + path;
+    return fetch(url, options);
+  }
+  async function submitLogin(){
+    const email = document.getElementById('email').value;
+    const password = document.getElementById('password').value;
+    const res = await api('/login', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json().catch(()=>({}));
+    const el = document.getElementById('msg');
+    el.textContent = (data && data.message) ? data.message : 'Submitted.';
+  }
+  </script>
+</body>
+</html>
